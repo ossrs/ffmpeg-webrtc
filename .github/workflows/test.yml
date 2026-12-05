@@ -7,6 +7,12 @@ on:
 
 permissions: read-all
 
+env:
+  # 3.6.2 fails on current Apple Clang with
+  # -Werror,-Wunterminated-string-initialization in ssl_tls13_keys.c.
+  # 3.6.4 and later mark those labels nonstring. Stay on the 3.6 LTS API.
+  MBEDTLS_VERSION: "3.6.8"
+
 # Results for commonly used commands:
 #     $HOME is /home/runner
 #     $(pwd) is /home/runner/work/ffmpeg-webrtc/ffmpeg-webrtc
@@ -88,8 +94,27 @@ jobs:
         if: matrix.tls == 'mbedtls'
         run: |
           set -euxo pipefail
-          curl -s -L https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.2/mbedtls-3.6.2.tar.bz2 | tar xj
-          cd mbedtls-3.6.2
+          tarball="mbedtls-${MBEDTLS_VERSION}.tar.bz2"
+          url="https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-${MBEDTLS_VERSION}/${tarball}"
+          # curl -s hid GitHub HTML error pages, and tar then failed with
+          # "not a bzip2 file". Fail on HTTP errors, retry, and reject a bad body.
+          for attempt in 1 2 3 4 5; do
+            rm -f "$tarball"
+            if curl -fL --retry 3 --retry-delay 2 --retry-all-errors -o "$tarball" "$url" \
+                && tar tf "$tarball" >/dev/null; then
+              break
+            fi
+            echo "mbedTLS download attempt ${attempt} failed"
+            if [[ "$attempt" -eq 5 ]]; then
+              echo "Downloaded content (first bytes):"
+              head -c 400 "$tarball" || true
+              echo
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
+          tar xf "$tarball"
+          cd "mbedtls-${MBEDTLS_VERSION}"
           scripts/config.py set MBEDTLS_SSL_DTLS_SRTP
           mkdir build && cd build
           cmake -DCMAKE_INSTALL_PREFIX=$HOME/.release/mbedtls \
@@ -733,11 +758,23 @@ jobs:
           fi
           make -j$(nproc)
           ./ffmpeg.exe -version && ./ffmpeg.exe -muxers 2>/dev/null |grep whip
+          # The test job runs outside MSYS2. Ship the MinGW DLLs next to the
+          # exe; Windows loads them from the executable's directory.
+          mkdir -p dist
+          cp -a ffmpeg.exe dist/
+          mapfile -t dlls < <(ldd ffmpeg.exe | awk '/mingw64/ {print $3}')
+          if [[ ${#dlls[@]} -eq 0 ]]; then
+            echo "ffmpeg.exe has no MinGW DLL dependencies; it cannot run outside MSYS2"
+            ldd ffmpeg.exe || true
+            exit 1
+          fi
+          cp -a "${dlls[@]}" dist/
+          ls -l dist
       - name: Upload FFmpeg binary
         uses: actions/upload-artifact@v4
         with:
           name: ffmpeg-windows-${{ matrix.tls }}
-          path: ./ffmpeg.exe
+          path: dist/
           retention-days: 1
     runs-on: windows-latest
 
@@ -755,6 +792,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: ffmpeg-windows-${{ matrix.tls }}
+          path: ffmpeg-windows
       - name: Download Test File
         shell: pwsh
         run: |
@@ -762,8 +800,14 @@ jobs:
       - name: Verify FFmpeg
         shell: pwsh
         run: |
-          .\ffmpeg.exe -version
-          .\ffmpeg.exe -muxers 2>$null | Select-String "whip"
+          $exe = Get-ChildItem -Path ffmpeg-windows -Filter ffmpeg.exe -Recurse -File | Select-Object -First 1
+          if (-not $exe) { Write-Error "ffmpeg.exe missing from artifact"; exit 1 }
+          "FFMPEG_EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+          & $exe.FullName -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $whip = & $exe.FullName -muxers 2>$null | Select-String "whip"
+          if (-not $whip) { Write-Error "whip muxer not listed"; exit 1 }
+          Write-Host $whip
       - name: Set up Go
         uses: actions/setup-go@v4
         with:
@@ -790,7 +834,8 @@ jobs:
           }
 
           cd $env:GITHUB_WORKSPACE
-          Start-Process -NoNewWindow -FilePath ".\ffmpeg.exe" -ArgumentList "-t","30","-re","-i","bbb-4mbps-baseline-opus.mp4","-c","copy","-f","whip","-authorization","seanTest","http://localhost:8080/whip" -RedirectStandardOutput ffstdout.log -RedirectStandardError ffstderr.log
+          if (-not $env:FFMPEG_EXE) { Write-Error "FFMPEG_EXE is not set"; exit 1 }
+          Start-Process -NoNewWindow -FilePath $env:FFMPEG_EXE -ArgumentList "-t","30","-re","-i","bbb-4mbps-baseline-opus.mp4","-c","copy","-f","whip","-authorization","seanTest","http://localhost:8080/whip" -RedirectStandardOutput ffstdout.log -RedirectStandardError ffstderr.log
           Start-Sleep -Seconds 10
           Get-Process ffmpeg -ErrorAction SilentlyContinue | Stop-Process
           Start-Sleep -Seconds 3
@@ -836,8 +881,25 @@ jobs:
         if: matrix.tls == 'mbedtls'
         run: |
           set -euxo pipefail
-          curl -s -L https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.2/mbedtls-3.6.2.tar.bz2 | tar xj
-          cd mbedtls-3.6.2
+          tarball="mbedtls-${MBEDTLS_VERSION}.tar.bz2"
+          url="https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-${MBEDTLS_VERSION}/${tarball}"
+          for attempt in 1 2 3 4 5; do
+            rm -f "$tarball"
+            if curl -fL --retry 3 --retry-delay 2 --retry-all-errors -o "$tarball" "$url" \
+                && tar tf "$tarball" >/dev/null; then
+              break
+            fi
+            echo "mbedTLS download attempt ${attempt} failed"
+            if [[ "$attempt" -eq 5 ]]; then
+              echo "Downloaded content (first bytes):"
+              head -c 400 "$tarball" || true
+              echo
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
+          tar xf "$tarball"
+          cd "mbedtls-${MBEDTLS_VERSION}"
           scripts/config.py set MBEDTLS_SSL_DTLS_SRTP
           mkdir build && cd build
           cmake -DCMAKE_INSTALL_PREFIX=$HOME/.release/mbedtls \
