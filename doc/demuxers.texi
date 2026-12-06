@@ -305,6 +305,16 @@ Dictionary of 16-byte key ID => 16-byte key, both in hex, to decrypt files encry
 
 @end table
 
+@section dv
+
+When copying a DVCPRO50 recording whose second stereo pair starts late,
+set the input @option{probesize} and @option{analyzeduration} high enough to
+reach its first packet so that @option{-map} can select it.
+For raw DV output with all streams mapped from a seekable file, also use
+@option{-ss 0} before @option{-i} to return to the beginning after probing.
+To preserve the original embedded audio and slot layout in raw DV output,
+use @code{-map 0:v -c:v copy}.
+
 @section dvdvideo
 
 DVD-Video demuxer, powered by libdvdnav and libdvdread.
@@ -1190,6 +1200,16 @@ the tracks of the first program.
 Images with 2048 bytes per sector are detected automatically. Images that
 hold the raw sectors of 2064 bytes need the format to be forced with
 @code{-f sacd}, or a @option{formatprobesize} of at least 2M.
+
+@subsection Options
+
+@table @option
+@item area
+Select the audio area to read: @samp{all} (default), @samp{multichannel} or
+@samp{stereo}. The tracks of the two areas can differ, so select
+@samp{stereo} to get chapters that match the stereo mix. Opening the input
+fails if the disc does not have the selected area.
+@end table
 
 @section sbg
 

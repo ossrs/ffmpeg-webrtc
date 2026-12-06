@@ -225,6 +225,73 @@ fate-mov-t35-cdsc-track: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -show_entries str
 
 fate-mov-t35-rndr-track: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -show_entries stream_group=index,id,nb_streams,type:stream_group_stream=index,id,codec_name,codec_type,codec_tag_string,extradata_size $(TARGET_SAMPLES)/mov/mov-t35-rndr-track.mp4
 
+# Without an edit list, the end of an Opus stream is trimmed by shortening the
+# last sample, here from 960 to 168.
+FATE_MOV_FFMPEG-$(call REMUX, MP4 MOV, OPUS_ENCODER LAVFI_INDEV PCM_U8_DECODER ANULLSRC_FILTER ARESAMPLE_FILTER) += fate-mov-mp4-opus-trim
+fate-mov-mp4-opus-trim: CMD = transcode lavfi "anullsrc=r=48000:cl=stereo:d=0.021" mp4 "-auto_conversion_filters -c:a opus -strict -2 -use_editlist 0" "-c copy"
+
+# Decrypt and check the trim, then probe without a key and check that
+# ciphertext does not produce discard padding.
+FATE_MOV_FFMPEG_FFPROBE-$(call REMUX, MP4 MOV, OPUS_ENCODER LAVFI_INDEV PCM_U8_DECODER ANULLSRC_FILTER ARESAMPLE_FILTER) += fate-mov-mp4-opus-cenc-trim
+fate-mov-mp4-opus-cenc-trim: CMD = transcode lavfi "anullsrc=r=48000:cl=stereo:d=0.021" mp4 "-auto_conversion_filters -c:a opus -strict -2 -use_editlist 0 -encryption_scheme cenc-aes-ctr -encryption_key 00112233445566778899aabbccddeeff -encryption_kid 00112233445566778899aabbccddeeff" "-c copy" \
+  "-nofind_stream_info -show_entries packet=duration:packet_side_data=side_data_type,discard_padding -of compact" "" "-decryption_key 00112233445566778899aabbccddeeff"
+
+# Same trim for DTS, whose 512-sample last frame is shortened to 496.
+FATE_MOV_FFMPEG-$(call REMUX, MP4 MOV, DCA_ENCODER LAVFI_INDEV PCM_U8_DECODER ANULLSRC_FILTER ARESAMPLE_FILTER) += fate-mov-mp4-dts-trim
+fate-mov-mp4-dts-trim: CMD = transcode lavfi "anullsrc=r=48000:cl=mono:d=0.021" mp4 "-auto_conversion_filters -c:a dca -strict -2 -use_editlist 0" "-c copy"
+
+# Same trim for IMA ADPCM, whose 64-sample last frame is shortened to 48.
+FATE_MOV_FFMPEG-$(call REMUX, MOV, ADPCM_IMA_QT_ENCODER LAVFI_INDEV PCM_U8_DECODER ANULLSRC_FILTER ARESAMPLE_FILTER) += fate-mov-adpcm-ima-qt-trim
+fate-mov-adpcm-ima-qt-trim: CMD = transcode lavfi "anullsrc=r=48000:cl=mono:d=0.021" mov "-auto_conversion_filters -c:a adpcm_ima_qt -use_editlist 0" "-c copy"
+
+# Same trim for Vorbis, whose last 1024-sample packet is shortened to 1008.
+FATE_MOV_FFMPEG-$(call REMUX, MP4 MOV, VORBIS_ENCODER LAVFI_INDEV PCM_U8_DECODER ANULLSRC_FILTER ARESAMPLE_FILTER) += fate-mov-mp4-vorbis-trim
+fate-mov-mp4-vorbis-trim: CMD = transcode lavfi "anullsrc=r=48000:cl=stereo:d=0.021" mp4 "-auto_conversion_filters -c:a vorbis -strict -2 -use_editlist 0" "-c copy"
+
+# Opus on a 1 kHz track clock: a full 120-sample last packet rounds to 2 ticks
+# and must not be trimmed, a last packet shortened to 1 tick must be.
+# On a 32 kHz clock, a full 960-sample last packet shortened from 640 ticks to
+# 639 must be trimmed.
+# Three full 64-sample IMA ADPCM blocks at 48 kHz on a 1 kHz clock, with
+# durations rounded to 1, 2 and 1 ticks, must not be trimmed.
+FATE_MOV_FFMPEG_SAMPLES-$(call DEMMUX, MOV, FRAMECRC, PIPE_PROTOCOL) += fate-mov-opus-timescale1000-full \
+                                                                      fate-mov-opus-timescale1000-trim \
+                                                                      fate-mov-opus-timescale32000-trim \
+                                                                      fate-mov-ima-timescale1000-full
+fate-mov-opus-timescale1000-full: CMD = framecrc -i $(TARGET_SAMPLES)/mov/opus-timescale1000-full.mp4 -c copy
+fate-mov-opus-timescale1000-trim: CMD = framecrc -i $(TARGET_SAMPLES)/mov/opus-timescale1000-trim.mp4 -c copy
+fate-mov-opus-timescale32000-trim: CMD = framecrc -i $(TARGET_SAMPLES)/mov/opus-timescale32000-trim.mp4 -c copy
+fate-mov-ima-timescale1000-full: CMD = framecrc -i $(TARGET_SAMPLES)/mov/ima-timescale1000-full.mov -c copy
+
+# Seek with the pre-roll in H.264 with intra refresh: the key sample before
+# the target is a recovery point, the pictures decoded from it are whole 21
+# reference pictures later, after the target. A seek that lands on the
+# recovery point before it starts the output at the target.
+FATE_MOV_FFMPEG_SAMPLES-$(call REMUX, MP4 MOV, H264_DEMUXER H264_PARSER H264_DECODER EXTRACT_EXTRADATA_BSF RAWVIDEO_ENCODER) \
+                          += fate-mov-mp4-h264-intra-refresh-seek
+fate-mov-mp4-h264-intra-refresh-seek: CMD = transcode h264 $(TARGET_SAMPLES)/h264/intra_refresh.h264 mp4 "-c copy" "-frames:v 5" "" "" "-seek_flags preroll -ss 4.5"
+
+# The same seek with a recovery point SEI over 4096 bytes.
+FATE_MOV_SEI_USER_DATA := 0123456789abcdef
+$(foreach n,1 2 3 4 5 6 7 8,$(eval FATE_MOV_SEI_USER_DATA := $(FATE_MOV_SEI_USER_DATA)$(FATE_MOV_SEI_USER_DATA)))
+FATE_MOV_FFMPEG_SAMPLES-$(call REMUX, MP4 MOV, H264_DEMUXER H264_PARSER H264_DECODER EXTRACT_EXTRADATA_BSF H264_METADATA_BSF RAWVIDEO_ENCODER) \
+                          += fate-mov-mp4-h264-intra-refresh-seek-large-sei
+fate-mov-mp4-h264-intra-refresh-seek-large-sei: CMD = transcode h264 $(TARGET_SAMPLES)/h264/intra_refresh.h264 mp4 "-c copy -bsf:v h264_metadata=sei_user_data=dc45e9bde2d19e43dc45e9bde2d19e43+$(FATE_MOV_SEI_USER_DATA)" "-frames:v 2" "" "" "-seek_flags preroll -ss 4.5"
+
+# The same seek with two copies of the video track, to check that the second
+# track lands on the same key sample as the first one.
+FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call REMUX, MP4 MOV, H264_DEMUXER H264_PARSER H264_DECODER EXTRACT_EXTRADATA_BSF RAWVIDEO_ENCODER) \
+                          += fate-mov-mp4-h264-intra-refresh-seek-two-tracks
+fate-mov-mp4-h264-intra-refresh-seek-two-tracks: CMD = transcode h264 $(TARGET_SAMPLES)/h264/intra_refresh.h264 mp4 "-map 0:v -map 0:v -c copy" "-map 0:v:1 -frames:v 2" "-seek_flags preroll -read_intervals 4.5%+\#4 -show_entries packet=stream_index,pts,flags -print_format compact" "" "-seek_flags preroll -ss 4.5"
+
+# Seek with the pre-roll in VVC with gradual decoding refresh: the GDR key
+# sample before the target recovers 51 pictures later, after the target. A
+# seek that lands on the GDR picture before it starts the output at the
+# target.
+FATE_MOV_FFMPEG_SAMPLES-$(call REMUX, MP4 MOV, VVC_DEMUXER VVC_PARSER VVC_DECODER SETTS_BSF SCALE_FILTER RAWVIDEO_ENCODER) \
+                          += fate-mov-mp4-vvc-gdr-seek
+fate-mov-mp4-vvc-gdr-seek: CMD = transcode vvc $(TARGET_SAMPLES)/vvc-conformance/GDR_B_2.bit mp4 "-c copy -bsf:v setts=ts=N/30/TB -video_track_timescale 30" "-pix_fmt yuv420p10le -vf scale -frames:v 2" "" "" "-seek_flags preroll -ss 3.3"
+
 FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call REMUX, MP4 MOV, OGG_DEMUXER VORBIS_DECODER) \
                           += fate-mov-mp4-chapters
 fate-mov-mp4-chapters: CMD = transcode ogg $(TARGET_SAMPLES)/vorbis/vorbis_chapter_extension_demo.ogg mp4 "-c copy" "-c copy -t 0.1" "-show_chapters"
@@ -468,6 +535,12 @@ fate-mov-mp4-mpegh-5_1_4: CMD = stream_demux mp4 $(TARGET_SAMPLES)/mov/mpegh_lay
 FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call REMUX, MP4 MOV) += fate-mov-mp4-mpegh-5_1_4-copy
 fate-mov-mp4-mpegh-5_1_4-copy: CMD = stream_remux mp4 $(TARGET_SAMPLES)/mov/mpegh_layout16.mp4 "" mp4 "" "" "-c:a copy" "-show_entries stream=profile,level,codec_tag_string"
 
+FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call DEMMUX, MOV, MP4, FFMPEG FFPROBE) += fate-mov-mp4-mp3-strict
+fate-mov-mp4-mp3-strict: CMD = run_with_temp \
+    "$(FFMPEG) -nostdin -v error -i $(TARGET_SAMPLES)/mpegaudio/packed_maindata.mp3.mp4 \
+    -map 0:a:0 -c copy -strict strict -f mp4 -y" \
+    "ffprobe$(PROGSSUF)$(EXESUF) -v error -show_entries stream=codec_tag_string -of csv=p=0" mp4
+
 # The 1080-line DV bitstream does not signal progressive frames: keep dvh2.
 FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call ALLYES, FFMPEG FFPROBE MOV_MUXER MOV_DEMUXER FILE_PROTOCOL) += fate-mov-dv-tag-copy-1080p25
 fate-mov-dv-tag-copy-1080p25: CMD = run_with_temp \
@@ -520,7 +593,7 @@ fate-mov-vfr: CMD = md5 -filter_complex testsrc=size=2x2:duration=1,setpts=N*N:s
 FATE_MOV_FFMPEG-$(call TRANSCODE, DFPWM, MOV, LAVFI_INDEV SINE_FILTER ATRIM_FILTER PCM_S16LE_DECODER ARESAMPLE_FILTER) += fate-mov-dfpwm-last-packet
 fate-mov-dfpwm-last-packet: CMD = transcode lavfi "sine=r=48000,atrim=end_sample=85" mov "-auto_conversion_filters -c:a dfpwm -movie_timescale 48000" "-c copy"
 fate-mov-vfr: CMP = oneline
-fate-mov-vfr: REF = 54167f70fb0c2d164587b6af1aad9623
+fate-mov-vfr: REF = d9879ba6d2a4764aca8387bde1a2870c
 
 # The QuickTime user data list has to carry the composer atom the demuxer
 # already reads: without it a mov to mov remux dropped the tag.
@@ -530,28 +603,43 @@ fate-mov-composer-metadata: CMD = transcode wav ./tests/data/asynth-44100-2.wav 
     "-af aresample -c:a pcm_s16le -t 0.05 -metadata composer=Bach" \
     "-af aresample -c:a pcm_s16le" "-show_entries format_tags"
 
-# 3GPP loci location: ties rounded to even, the altitude clipped to its
-# 16.16 range, and a missing altitude written as zero.
+# 3GPP loci location: coordinate rounding, altitude clipping and UTF-8 truncation.
+tests/data/mov-loci-location.txt: TAG = GEN
+tests/data/mov-loci-location.txt: | tests/data
+	$(M){ printf 'location=+00.03125-000.15625+32767.999999/'; \
+	    i=0; while test $$i -lt 50; do printf '\303\251'; i=$$((i + 1)); done; } > $@
+
 FATE_MOV_FFMPEG_FFPROBE-$(call TRANSCODE, PCM_S16LE, MP4 MOV, WAV_DEMUXER ARESAMPLE_FILTER) \
                        += fate-mov-mp4-loci fate-mov-mp4-loci-no-altitude
 fate-mov-mp4-loci fate-mov-mp4-loci-no-altitude: tests/data/asynth-44100-2.wav
+fate-mov-mp4-loci: tests/data/mov-loci-location.txt
 fate-mov-mp4-loci: CMD = transcode wav ./tests/data/asynth-44100-2.wav mp4 \
-    "-af aresample -c:a pcm_s16le -t 0.05 -metadata location=+00.03125-000.15625+32767.999999/Place" \
-    "-af aresample -c:a pcm_s16le" "-show_entries format_tags=location"
+    "-af aresample -c:a pcm_s16le -t 0.05 -/metadata $(TARGET_PATH)/tests/data/mov-loci-location.txt -metadata:s:a language=scc" \
+    "-af aresample -c:a pcm_s16le" "-show_entries format_tags=location:stream_tags=language"
 fate-mov-mp4-loci-no-altitude: CMD = transcode wav ./tests/data/asynth-44100-2.wav mp4 \
     "-af aresample -c:a pcm_s16le -t 0.05 -metadata location=-33.8568+151.2153/" \
     "-af aresample -c:a pcm_s16le" "-show_entries format_tags=location"
 
+# A moov larger than the output buffer has to be written whole on nonseekable output.
+tests/data/mov-large-comment: | tests/data
+	$(M)awk 'BEGIN { printf "comment="; for (i = 0; i < 33000; i++) printf "x" }' > $@
+
+FATE_MOV_FFMPEG-$(call ALLYES, COLOR_FILTER WRAPPED_AVFRAME_DECODER MPEG4_ENCODER MOV_MUXER MD5_PROTOCOL FILE_PROTOCOL) += fate-mov-frag-large-comment
+fate-mov-frag-large-comment: tests/data/mov-large-comment
+fate-mov-frag-large-comment: CMD = md5pipe -filter_complex color=s=2x2:r=1 -frames:v 1 -c:v mpeg4 -threads:v 1 -bitexact \
+    -/metadata $(TARGET_PATH)/tests/data/mov-large-comment -movflags empty_moov+frag_keyframe -f mov
+
 # The 3GPP TS 26.244 user data boxes have to be read back with their languages.
 FATE_MOV_FFMPEG_FFPROBE-$(call TRANSCODE, MPEG4, TGP MOV, LAVFI_INDEV COLOR_FILTER WRAPPED_AVFRAME_DECODER) += fate-mov-3gp-udta-metadata
 fate-mov-3gp-udta-metadata: CMD = transcode lavfi "color=s=32x32:r=1:d=1" 3gp \
-    "-c:v mpeg4 -metadata title=Title -metadata artist=Artist -metadata author=Author \
+    "-c:v mpeg4 -metadata:s:v language=fil-PH -metadata:s:v title=Video -metadata:s:v title-fre=Video \
+     -metadata title=Title -metadata artist=Artist -metadata author=Author \
      -metadata genre=Genre -metadata comment=Comment -metadata album=Album -metadata track=7 \
      -metadata copyright=Copyright -metadata date=2024 \
      -metadata title-eng=Title -metadata artist-eng=Artist -metadata author-eng=Author \
-     -metadata genre-eng=Genre -metadata comment-eng=Comment -metadata album-eng=Album \
+     -metadata genre-fre=Genre -metadata comment-eng=Comment -metadata album-eng=Album \
      -metadata copyright-eng=Copyright" \
-    "-c copy" "-show_entries format_tags"
+    "-c copy" "-show_entries format_tags:stream_tags=language,title,title-fre"
 
 # yuv2 defaults to full range BT.601; a colr matrix or a decoder option still takes precedence.
 MOV_YUV2_FILTERS = COLOR FORMAT SCALE
@@ -700,6 +788,18 @@ fate-mov-mp4-noelst-frag-delay: CMD = run_with_temp \
     -use_editlist 0 -movflags +negative_cts_offsets -frag_duration 1000000 -f mp4 -y" \
     "ffprobe$(PROGSSUF)$(EXESUF) -select_streams v -show_entries stream=start_time:packet=pts,dts \
     -print_format compact -v 0" mp4
+
+FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call ALLYES, FILE_PROTOCOL MOV_DEMUXER MP4_MUXER) += fate-mov-frag-open-gop-tfra-empty-moov
+# An eager moov cannot write an edit, even when edits are enabled.
+fate-mov-frag-open-gop-tfra-empty-moov: CMD = run_with_temp \
+    "$(FFMPEG) -nostdin -v error -fflags +bitexact -copyts -i $(TARGET_SAMPLES)/h264/twofields_packet.mp4 -map 0:v -c copy \
+    -output_ts_offset -0.066733 -avoid_negative_ts disabled -use_editlist 1 -movflags empty_moov+negative_cts_offsets+frag_keyframe -f mp4 -y" \
+    "ffprobe$(PROGSSUF)$(EXESUF) -v error -bitexact -use_mfra_for pts -read_intervals %+\#1 -show_entries packet=pts,dts,flags -of compact -select_streams v" mp4
+
+FATE_MOV_FFMPEG_SAMPLES-$(call REMUX, MP4 MXF, MOV_DEMUXER H264_DECODER H264_PARSER) += fate-mov-mp4-frag-open-gop-wait
+# The first fragment waits for audio, so its leading picture is composed at tfdt.
+fate-mov-mp4-frag-open-gop-wait: CMD = transcode mxf $(TARGET_SAMPLES)/h264/SonyXAVC_LongGOP_green_pixelation_early_Frames.MXF mp4 \
+    "-map 0:v -map 0:a:0 -c copy -movflags +negative_cts_offsets+delay_moov -use_editlist 0 -frag_size 1 -write_btrt 0" "-c copy"
 
 FATE_MOV_FFMPEG_FFPROBE-$(call ALLYES, LAVFI_INDEV ANULLSRC_FILTER AFORMAT_FILTER \
                                       PCM_S16$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER \
@@ -881,6 +981,22 @@ $(MOV_ADPCM_SRC): TAG = GEN
 $(MOV_ADPCM_SRC): ffmpeg$(PROGSSUF)$(EXESUF) tests/data/asynth-44100-2.wav | tests/data
 	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin -v error -fflags +bitexact -i $(TARGET_PATH)/tests/data/asynth-44100-2.wav -t 0.1 -c:a $(patsubst mov-%,%,$(basename $(@F))) -flags +bitexact -fflags +bitexact -y $(TARGET_PATH)/$@
 
+# A shortened last block keeps its duration in a fragment.
+tests/data/mov-adpcm_ima_qt-trim.mov: TAG = GEN
+tests/data/mov-adpcm_ima_qt-trim.mov: ffmpeg$(PROGSSUF)$(EXESUF) tests/data/asynth-44100-1.wav | tests/data
+	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin -v error -i $(TARGET_PATH)/tests/data/asynth-44100-1.wav -c:a adpcm_ima_qt -t 0.02 -use_editlist 0 -flags +bitexact -fflags +bitexact -y $(TARGET_PATH)/$@
+
+FATE_MOV_FFMPEG_FFPROBE-$(call REMUX, MOV, WAV_DEMUXER PCM_S16LE_DECODER ADPCM_IMA_QT_ENCODER ARESAMPLE_FILTER) += fate-mov-adpcm-ima-qt-frag-trim
+fate-mov-adpcm-ima-qt-frag-trim: tests/data/mov-adpcm_ima_qt-trim.mov
+fate-mov-adpcm-ima-qt-frag-trim: CMD = transcode mov $(TARGET_PATH)/tests/data/mov-adpcm_ima_qt-trim.mov mov \
+  "-c:a copy -movflags +frag_keyframe+empty_moov -use_editlist 1" "-c copy" "-show_entries stream=duration_ts"
+
+# The 882-sample trim cannot be represented exactly on a 1024 Hz movie clock.
+FATE_MOV_FFMPEG_FFPROBE-$(call REMUX, MOV, WAV_DEMUXER PCM_S16LE_DECODER ADPCM_IMA_QT_ENCODER ARESAMPLE_FILTER) += fate-mov-adpcm-ima-qt-flat-trim
+fate-mov-adpcm-ima-qt-flat-trim: tests/data/mov-adpcm_ima_qt-trim.mov
+fate-mov-adpcm-ima-qt-flat-trim: CMD = transcode mov $(TARGET_PATH)/tests/data/mov-adpcm_ima_qt-trim.mov mov \
+  "-c:a copy -movie_timescale 1024 -use_editlist 1" "-c copy" "-show_entries stream=duration_ts"
+
 FATE_MOV_FFMPEG_FFPROBE-$(call ALLYES, ADPCM_MS_ENCODER ADPCM_MS_DECODER PCM_S16LE_DECODER PCM_S16LE_ENCODER WAV_MUXER WAV_DEMUXER MOV_MUXER MOV_DEMUXER FRAMECRC_MUXER FILE_PROTOCOL PIPE_PROTOCOL) += fate-mov-adpcm-ms-remux
 FATE_MOV_FFMPEG_FFPROBE-$(call ALLYES, ADPCM_IMA_WAV_ENCODER ADPCM_IMA_WAV_DECODER PCM_S16LE_DECODER PCM_S16LE_ENCODER ARESAMPLE_FILTER WAV_MUXER WAV_DEMUXER MOV_MUXER MOV_DEMUXER FRAMECRC_MUXER FILE_PROTOCOL PIPE_PROTOCOL) += fate-mov-adpcm-ima-wav-remux
 fate-mov-adpcm-ms-remux: tests/data/mov-adpcm_ms.wav
@@ -908,6 +1024,29 @@ FATE_MOV_FFMPEG_FFPROBE-$(call REMUX, MOV, WAV_DEMUXER PCM_S16LE_DECODER ADPCM_M
 fate-mov-adpcm-ms-remux-delay-moov: tests/data/mov-adpcm_ms.mov
 fate-mov-adpcm-ms-remux-delay-moov: CMD = transcode mov $(TARGET_PATH)/tests/data/mov-adpcm_ms.mov mov \
   "-c:a copy -movflags +delay_moov -frag_duration 25000" "-c:a copy" "-show_entries stream=duration_ts"
+
+# Title and language metadata written by the muxers.
+# Load the UTF-8 value from a file to avoid Wine command-line conversion.
+# Use a frame wide enough for MPEG-4 decoder scratch buffers on all targets.
+tests/data/mov-encoder.txt: TAG = GEN
+tests/data/mov-encoder.txt: | tests/data
+	$(M)printf 'encoder=%028d\303\251\303\251' 0 > $@
+fate-mov-metadata-lang-mov: tests/data/mov-encoder.txt $(APITESTSDIR)/api-movenc-test$(EXESUF)
+MOV_METADATA_LANG_OPTS = -frames:v 1 -c:v mpeg4 -threads 1 -movflags +faststart -metadata title=Title -metadata title-fra=Title -metadata:s:v title=Video -metadata:s:v title-zzz=Video -metadata:s:v title-fre=Video -/metadata:s:v $(TARGET_PATH)/tests/data/mov-encoder.txt -metadata:s:v language=ZH,eng
+FATE_MOV_FFMPEG_FFPROBE-$(call TRANSCODE, MPEG4, MOV, LAVFI_INDEV COLOR_FILTER WRAPPED_AVFRAME_DECODER) += fate-mov-metadata-lang-mov
+fate-mov-metadata-lang-mov: CMD = transcode lavfi color=c=black:s=32x32:r=1 mov "$(MOV_METADATA_LANG_OPTS)" "-c copy" "-show_entries format_tags=title,title-fre:stream_tags=language,encoder,title,title-fre" && run $(APITESTSDIR)/api-movenc-test$(EXESUF) -r $(TARGET_PATH)/tests/data/fate/mov-metadata-lang-mov.mov
+
+# At a 10 MHz movie timescale, a ten-minute chapter overflows the
+# sample duration limit unless the chapter track uses its own timescale.
+tests/data/mov-long-chapters.ffmeta: TAG = COPY
+tests/data/mov-long-chapters.ffmeta: $(SRC_PATH)/tests/mov-long-chapters.ffmeta | tests/data
+	$(M)cp $< $@
+FATE_MOV_FFMPEG_FFPROBE_SAMPLES-$(call ALLYES, SINE_FILTER ARESAMPLE_FILTER AAC_ENCODER MJPEG_DECODER FFMETADATA_DEMUXER IPOD_MUXER MOV_DEMUXER FILE_PROTOCOL) += fate-mov-cover-long-chapters
+fate-mov-cover-long-chapters: tests/data/mov-long-chapters.ffmeta
+fate-mov-cover-long-chapters: CMD = run_with_temp "$(FFMPEG) -nostdin -v error -filter_complex sine=r=22050:d=0.1[a] \
+  -f ffmetadata -i $(TARGET_PATH)/tests/data/mov-long-chapters.ffmeta -i $(TARGET_SAMPLES)/cover_art/Owner-iTunes_9.0.3.15.m4a \
+  -map '[a]' -map 1:v:0 -map_chapters 0 -c:a aac -c:v copy -disposition:v attached_pic -movie_timescale 10000000 -movflags disable_chpl -f ipod -y" \
+  "ffprobe$(PROGSSUF)$(EXESUF) -v error -of compact=p=0 -show_entries stream_disposition=attached_pic:chapter=start_time,end_time:chapter_tags=title" m4b
 
 FATE_FFMPEG += $(FATE_MOV_FFMPEG-yes)
 FATE_FFMPEG_FFPROBE += $(FATE_MOV_FFMPEG_FFPROBE-yes)

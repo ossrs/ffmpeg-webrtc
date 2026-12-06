@@ -1,0 +1,9 @@
+98b14db1ce1ed0c5e5a93a7efb47299e *tests/data/fate/mov-mp4-h264-intra-refresh-seek-large-sei.mp4
+593210 tests/data/fate/mov-mp4-h264-intra-refresh-seek-large-sei.mp4
+#tb 0: 1/25
+#media_type 0: video
+#codec_id 0: rawvideo
+#dimensions 0: 320x240
+#sar 0: 0/1
+0,          1,          1,        1,   115200, 0x4e3a48f2
+0,          2,          2,        1,   115200, 0x84b01583

@@ -1171,6 +1171,11 @@ The following options are supported by the libshine wrapper. The
 Set bitrate expressed in bits/s for CBR. @command{shineenc} @option{-b} option
 is expressed in kilobits/s.
 
+@item compression_level (@emph{-Q})
+Set the quality with shine 4.0 and later: @samp{0} is the fast path without
+the psychoacoustic model, @samp{1} enables the model and is the default.
+Ignored with shine 3.x.
+
 @end table
 
 @section libtwolame
@@ -3727,8 +3732,22 @@ Constant bitrate mode with frame drops
 @end table
 
 @item pts_as_dts @var{boolean}
-Use PTS as DTS. This is a workaround since MediaCodec API doesn't provide
-decoding timestamp. It is enabled automatically if B frame is 0.
+Use PTS as DTS when @option{reorder_delay} is @samp{auto}. It is enabled
+automatically if B frame is 0.
+
+@item reorder_delay @var{integer}
+Reorder delay in frames used to generate DTS, since MediaCodec API doesn't
+provide decoding timestamp. A value below the real reorder depth makes DTS
+non-monotonic, a larger value lowers every DTS by the excess frames.
+
+@table @samp
+@item auto
+Use the number of B frames, or 0 when @option{pts_as_dts} is enabled. This is
+the default.
+@item skip
+For codecs that support reordering, leave DTS unset. For codecs without
+reordering, including AV1, DTS equals PTS regardless of this option.
+@end table
 
 @item operating_rate @var{integer}
 The desired operating rate that the codec will need to operate at, zero for
@@ -4332,6 +4351,23 @@ The default is 0 (no override).
 @item constrained-encoding @var{boolean}
 Enable constrained-frame encoding, making each slice in a constrained
 picture independent of the other slices. The default is 0.
+
+@item reorder_delay @var{integer}
+Set the reorder delay in frames used to generate DTS, since NVENC does not
+report decoding timestamps. This only affects the generated timestamps; the
+number of B-frames is set by @option{bf}. A value below the real reorder
+depth makes DTS non-monotonic, and a larger value lowers every DTS by the
+excess frames. The range is from @code{-2} to @code{16}. The default is
+@samp{auto}.
+
+@table @samp
+@item auto
+Use the number of B-frames between two non-B-frames that the encoder is
+configured with, which comes from @option{bf} or else from the preset. The
+value is doubled when encoding MV-HEVC and limited to @code{16}.
+@item skip
+Leave DTS unset.
+@end table
 @end table
 
 @subsection HEVC and AV1 options

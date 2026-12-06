@@ -1,0 +1,13 @@
+80bf07df2b280516180d2a4e31d3c054 *tests/data/fate/mov-mp4-h264-intra-refresh-seek-two-tracks.mp4
+1099141 tests/data/fate/mov-mp4-h264-intra-refresh-seek-two-tracks.mp4
+#tb 0: 1/25
+#media_type 0: video
+#codec_id 0: rawvideo
+#dimensions 0: 320x240
+#sar 0: 0/1
+0,          1,          1,        1,   115200, 0x4e3a48f2
+0,          2,          2,        1,   115200, 0x84b01583
+packet|stream_index=0|pts=2352000|flags=K__
+packet|stream_index=1|pts=2352000|flags=K__
+packet|stream_index=0|pts=2400000|flags=___
+packet|stream_index=1|pts=2400000|flags=___

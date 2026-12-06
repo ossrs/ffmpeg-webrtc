@@ -44,15 +44,12 @@ esac
 
 
 target_path(){
-    case ${1} in
-    [a-zA-Z]:/*)
-        echo ${1}
-        ;;
-    /*)
-        echo ${1}
+    case $1 in
+    [a-zA-Z]:/*|/*)
+        printf '%s\n' "$1"
         ;;
     *)
-        echo ${target_path}/${1}
+        printf '%s\n' "$target_path/$1"
         ;;
     esac
 }
@@ -105,13 +102,7 @@ runecho(){
 }
 
 run_with_temp(){
-    create_tmp=$1
-    process_tmp=$2
-    filext=$3
-    tmpfile=${outdir}/$test.$filext
-    cleanfiles="$cleanfiles $tmpfile"
-    run $create_tmp $tmpfile || return 1
-    run $process_tmp $tmpfile
+    run_with_patched_temp "$1" "$2" "$3"
 }
 
 # Overwrite bytes at a specific offset in a binary file.
@@ -133,14 +124,18 @@ run_with_patched_temp(){
     process_tmp=$2
     filext=$3
     tmpfile=${outdir}/$test.$filext
+    target_tmpfile=$(target_path "$tmpfile")
     cleanfiles="$cleanfiles $tmpfile"
     shift 3
-    run $create_tmp $tmpfile || return 1
+    run $create_tmp "$target_tmpfile" || return 1
     while [ $# -ge 2 ]; do
-        patch_bytes "$tmpfile" "$1" "$2"
+        patch_bytes "$tmpfile" "$1" "$2" || {
+            echo "Failed to patch $tmpfile at offset $1" >&2
+            return 1
+        }
         shift 2
     done
-    run $process_tmp $tmpfile
+    run $process_tmp "$target_tmpfile"
 }
 
 probefmt(){
@@ -241,6 +236,24 @@ pcm(){
     ffmpeg -auto_conversion_filters "$@" -vn -f s16le -
 }
 
+qdmc_flush(){
+    clip="$outdir/$test.mov"
+    fresh="$outdir/$test.pcm"
+    expected="$outdir/$test-expected.pcm"
+    looped="$outdir/$test-looped.pcm"
+    test "$keep" -ge 1 || cleanfiles="$cleanfiles $clip $fresh $expected $looped"
+
+    # Loop a four-packet excerpt to exercise two decoder flushes.
+    ffmpeg -i "$1" -map 0:a:0 -c:a copy -frames:a 4 -movie_timescale 44100 \
+        -y "$(target_path "$clip")" || return
+    pcm -i "$(target_path "$clip")" > "$fresh" || return
+    # Four packets of 8192 stereo S16 samples.
+    test "$(wc -c < "$fresh")" -eq 131072 || return 1
+    cat "$fresh" "$fresh" "$fresh" > "$expected" || return
+    pcm -stream_loop 2 -i "$(target_path "$clip")" > "$looped" || return
+    cmp "$expected" "$looped"
+}
+
 fmtstdout(){
     fmt=$1
     shift 1
@@ -335,6 +348,35 @@ transcode(){
         -f $final_encode_muxer - || return
     test -z "$ffprobe_opts" || \
         run ffprobe${PROGSUF}${EXECSUF} -bitexact -threads $threads $ffprobe_opts $tencfile || return
+}
+
+dv_720p_sparse_audio(){
+    full="${outdir}/${test}-full.dv"
+    sparse="${outdir}/${test}-sparse.dv"
+    joined="${outdir}/${test}-joined.dv"
+    remuxed="${outdir}/${test}-remuxed.dv"
+    graph='testsrc2=s=960x720:r=24,format=yuv422p[out0]'
+    test "$keep" -ge 1 || cleanfiles="$cleanfiles $full $sparse $joined $remuxed"
+    for i in 1 2 3 4; do
+        graph="$graph;sine=r=48000:f=$((997*i)),aformat=sample_fmts=s16:channel_layouts=stereo[out$i]"
+    done
+    ffmpeg -f lavfi -i "$graph" -map 0 -frames:v 2 -c:v dvvideo -threads:v 1 \
+           -dct int -enc_time_base:v 1/50 -c:a pcm_s16le $FLAGS -f dv -y "$(target_path "$full")" || return
+    ffmpeg -i "$(target_path "$full")" -map 0:v -map 0:a:0 -map 0:a:1 -c copy \
+           $FLAGS -f dv -y "$(target_path "$sparse")" || return
+    cat "$full" "$sparse" > "$joined" || return
+    # In a second sparse pair, mark the first picture's two stereo pairs
+    # invalid without changing AF SIZE. The second picture is still empty.
+    seq=0
+    while test "$seq" -lt 24; do
+        aaux_mode=$((seq * 12000 + 6 * 80 + 5 + (1 - seq % 2) * 3 * 16 * 80))
+        patch_bytes "$sparse" "$aaux_mode" '\0037' || return
+        seq=$((seq + 1))
+    done
+    cat "$sparse" "$full" >> "$joined" || return
+    ffmpeg -i "$(target_path "$joined")" -map 0 -c copy $FLAGS -f dv \
+           -y "$(target_path "$remuxed")" || return
+    framecrc -i "$(target_path "$remuxed")" -map 0 -c copy
 }
 
 stream_demux(){

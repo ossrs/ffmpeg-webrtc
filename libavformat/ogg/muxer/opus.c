@@ -20,6 +20,7 @@
  */
 
 #include "libavcodec/bytestream.h"
+#include "libavcodec/opus/parse.h"
 #include "libavcodec/opus/tab.h"
 #include "libavutil/intreadwrite.h"
 #include "libavutil/mem.h"
@@ -35,7 +36,9 @@ static int opus_build_headers(AVCodecParameters *par,
 {
     uint8_t *p;
 
-    if (par->extradata_size < OPUS_HEADER_SIZE)
+    /* The identification header is alone on the first page, which it must
+     * complete. */
+    if (par->extradata_size < OPUS_HEADER_SIZE || par->extradata_size >= MAX_PAGE_SIZE)
         return AVERROR_INVALIDDATA;
 
     /* first packet: Opus header */
@@ -71,12 +74,32 @@ static int opus_init(AVFormatContext *s, AVStream *st)
     }
 
     /* The pre-skip of the link's OpusHead, in the 48 kHz time base. */
-    oggstream->packet_granule_offset = AV_RL16(oggstream->header[0] + 10);
+    oggstream->packet_granule_offset =
+    oggstream->codec_start_trim      = AV_RL16(oggstream->header[0] + 10);
     return 0;
 }
 
+static int opus_packet_samples(AVStream *st, const AVPacket *pkt)
+{
+    return ff_opus_packet_samples(pkt->data, pkt->size);
+}
+
+static void opus_set_start_trim(AVStream *st, int64_t trim)
+{
+    OGGStreamContext *oggstream = st->priv_data;
+
+    AV_WL16(oggstream->header[0] + 10, trim);
+    oggstream->packet_granule_offset = trim;
+}
+
 const OGGMuxerMapping ff_ogg_opus_muxer_mapping = {
-    .codec_id  = AV_CODEC_ID_OPUS,
-    .new_links = 1,
-    .init      = opus_init,
+    .codec_id       = AV_CODEC_ID_OPUS,
+    .new_links      = 1,
+    /* More than the 80 ms minimum of RFC 7845, see OPUS_SEEK_PREROLL_US. */
+    .start_preroll    = OGG_START_PREROLL_DURATION,
+    .start_preroll_us = OPUS_SEEK_PREROLL_US,
+    .max_start_trim = UINT16_MAX, /* the pre-skip field */
+    .init           = opus_init,
+    .set_start_trim = opus_set_start_trim,
+    .packet_samples = opus_packet_samples,
 };

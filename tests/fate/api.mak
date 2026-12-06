@@ -24,6 +24,11 @@ FATE_API_LIBAVCODEC-$(CONFIG_PCM_S16LE_DECODER) += fate-api-skip-samples
 fate-api-skip-samples: $(APITESTSDIR)/api-skip-samples-test$(EXESUF)
 fate-api-skip-samples: CMD = run $(APITESTSDIR)/api-skip-samples-test$(EXESUF)
 
+FATE_API_LIBAVCODEC-$(CONFIG_QTRLE_DECODER) += fate-api-qtrle-palette
+fate-api-qtrle-palette: $(APITESTSDIR)/api-qtrle-palette-test$(EXESUF)
+fate-api-qtrle-palette: CMD = run $(APITESTSDIR)/api-qtrle-palette-test$(EXESUF)
+fate-api-qtrle-palette: CMP = null
+
 FATE_API_LIBAVCODEC-$(CONFIG_MOVTEXT_ENCODER) += fate-api-movtext
 fate-api-movtext: $(APITESTSDIR)/api-movtext-test$(EXESUF)
 fate-api-movtext: CMD = run $(APITESTSDIR)/api-movtext-test$(EXESUF)
@@ -46,6 +51,14 @@ fate-api-band: CMP = null
 FATE_API_SAMPLES_LIBAVFORMAT-$(call DEMDEC, H264, H264, H264_PARSER) += fate-api-h264
 fate-api-h264: $(APITESTSDIR)/api-h264-test$(EXESUF)
 fate-api-h264: CMD = run $(APITESTSDIR)/api-h264-test$(EXESUF) $(TARGET_SAMPLES)/h264-conformance/SVA_NL2_E.264
+
+FATE_API_SAMPLES_LIBAVFORMAT-$(call DEMDEC, H264, H264, H264_PARSER) += fate-api-h264-flush
+fate-api-h264-flush: $(APITESTSDIR)/api-h264-flush-test$(EXESUF)
+fate-api-h264-flush: CMD = run $(APITESTSDIR)/api-h264-flush-test$(EXESUF) $(if $(HAVE_THREADS),4,1) \
+                              $(TARGET_SAMPLES)/h264-conformance/CAMACI3_Sony_C.jsv \
+                              $(TARGET_SAMPLES)/h264-conformance/BA1_Sony_D.jsv \
+                              $(TARGET_SAMPLES)/h264/reference-b-reorder.h264 \
+                              $(TARGET_SAMPLES)/h264-conformance/MR7_BT_B.h264
 
 FATE_API_SAMPLES_LIBAVFORMAT-$(call DEMDEC, H264, H264) += fate-api-h264-slice
 fate-api-h264-slice: $(APITESTSDIR)/api-h264-slice-test$(EXESUF)

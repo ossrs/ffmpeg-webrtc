@@ -4,8 +4,14 @@ fate-8bps: CMD = framecrc -i $(TARGET_SAMPLES)/8bps/full9iron-partial.mov -pix_f
 FATE_QT-$(call ENCDEC, PCM_S16LE QDM2, PCM_S16LE MOV, PIPE_PROTOCOL) += fate-qdm2
 fate-qdm2: CMD = pcm -i $(TARGET_SAMPLES)/qt-surge-suite/surge-2-16-B-QDM2.mov
 fate-qdm2: CMP = oneoff
-fate-qdm2: REF = $(SAMPLES)/qt-surge-suite/surge-2-16-B-QDM2-trimmed.pcm
+fate-qdm2: REF = $(SAMPLES)/qt-surge-suite/surge-2-16-B-QDM2-qt7.pcm
 fate-qdm2: FUZZ = 2
+
+FATE_QT-$(call ENCDEC, PCM_S16LE QDMC, PCM_S16LE MOV, PIPE_PROTOCOL) += fate-qdmc
+fate-qdmc: CMD = pcm -i $(TARGET_SAMPLES)/qdmc/rumcoke.mov -t 2
+fate-qdmc: CMP = oneoff
+fate-qdmc: REF = $(SAMPLES)/qdmc/rumcoke-qt7-2s.pcm
+fate-qdmc: FUZZ = 2
 
 FATE_QT-$(call ENCDEC, PCM_S16LE PCM_ALAW, MOV PCM_S16LE) += fate-qt-alaw-mono
 fate-qt-alaw-mono: CMD = md5 -i $(TARGET_SAMPLES)/qt-surge-suite/surge-1-16-B-alaw.mov -f s16le
@@ -61,6 +67,10 @@ fate-svq3-watermark: CMD = framecrc -flags +bitexact -i $(TARGET_SAMPLES)/svq3/s
 
 FATE_QT-$(call FRAMECRC, MOV, SVQ3, ZLIB) += $(FATE_SVQ3)
 fate-svq3: $(FATE_SVQ3)
+
+FATE_QT-$(call PCM, MOV, QDMC, MOV_MUXER) += fate-qdmc-flush
+fate-qdmc-flush: CMD = qdmc_flush $(TARGET_SAMPLES)/qdmc/rumcoke.mov
+fate-qdmc-flush: CMP = null
 
 FATE_QT += $(FATE_QT-yes)
 

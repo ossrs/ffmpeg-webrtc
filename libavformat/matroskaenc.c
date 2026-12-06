@@ -1929,6 +1929,7 @@ static int mkv_write_track(AVFormatContext *s, MatroskaMuxContext *mkv,
     int output_sample_rate = 0;
     int j, ret;
     const AVDictionaryEntry *tag;
+    const char *language;
 
     if (par->codec_type == AVMEDIA_TYPE_ATTACHMENT)
         return 0;
@@ -1941,8 +1942,13 @@ static int mkv_write_track(AVFormatContext *s, MatroskaMuxContext *mkv,
     if ((tag = av_dict_get(st->metadata, "title", NULL, 0)))
         put_ebml_string(pb, MATROSKA_ID_TRACKNAME, tag->value);
     tag = av_dict_get(st->metadata, "language", NULL, 0);
-    put_ebml_string(pb, MATROSKA_ID_TRACKLANGUAGE,
-                    tag && tag->value[0] ? tag->value : "und");
+    language = tag && tag->value[0] ? tag->value : "und";
+    if (strlen(language) == 3) {
+        const char *bibl = ff_convert_lang_to(language, AV_LANG_ISO639_2_BIBL);
+        if (bibl)
+            language = bibl;
+    }
+    put_ebml_string(pb, MATROSKA_ID_TRACKLANGUAGE, language);
 
     // The default value for TRACKFLAGDEFAULT is 1, so add element
     // if we need to clear it.
@@ -3016,9 +3022,11 @@ static int mkv_write_block(void *logctx, MatroskaMuxContext *mkv,
         writer.elements[0].id = MATROSKA_ID_SIMPLEBLOCK;
         if (keyframe)
             mkv->cur_block.flags |= 1 << 7;
+        if (pkt->flags & AV_PKT_FLAG_DISPOSABLE)
+            mkv->cur_block.flags |= 1;
     } else if (!keyframe)
         ebml_writer_add_sint(&writer, MATROSKA_ID_BLOCKREFERENCE,
-                             track->last_timestamp - ts);
+                             (pkt->flags & AV_PKT_FLAG_DISPOSABLE) ? 0 : track->last_timestamp - ts);
 
     ret = ebml_writer_write(&writer, pb);
 
@@ -3128,6 +3136,7 @@ static int mkv_write_packet_internal(AVFormatContext *s, const AVPacket *pkt)
     int is_sub              = par->codec_type == AVMEDIA_TYPE_SUBTITLE;
     /* All subtitle blocks are considered to be keyframes. */
     int keyframe            = is_sub || !!(pkt->flags & AV_PKT_FLAG_KEY);
+    int discardable          = !!(pkt->flags & AV_PKT_FLAG_DISPOSABLE);
     int64_t duration        = FFMAX(pkt->duration, 0);
     int64_t cue_duration    = is_sub ? duration : 0;
     int ret;
@@ -3194,7 +3203,8 @@ static int mkv_write_packet_internal(AVFormatContext *s, const AVPacket *pkt)
         track->has_cue = 1;
     }
 
-    track->last_timestamp = ts;
+    if (!discardable)
+        track->last_timestamp = ts;
     mkv->duration   = FFMAX(mkv->duration,   ts + duration);
     track->duration = FFMAX(track->duration, ts + duration);
 

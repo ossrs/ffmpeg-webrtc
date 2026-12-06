@@ -165,6 +165,7 @@ static int segment_mux_init(AVFormatContext *s)
     oc->io_close2          = s->io_close2;
     oc->io_open            = s->io_open;
     oc->flags              = s->flags;
+    oc->strict_std_compliance = s->strict_std_compliance;
 
     for (i = 0; i < s->nb_streams; i++) {
         AVStream *st, *ist = s->streams[i];
@@ -376,13 +377,23 @@ static int segment_end(AVFormatContext *s, int write_trailer, int is_last)
     if (!oc || !oc->pb)
         return AVERROR(EINVAL);
 
-    av_write_frame(oc, NULL); /* Flush any buffered data (fragmented mp4) */
-    if (write_trailer)
+    /* Ogg marks its last page EOS in its trailer. */
+    if (!write_trailer ||
+        !(ffofmt(oc->oformat)->flags_internal & FF_OFMT_FLAG_NO_PRE_TRAILER_FLUSH)) {
+        ret = av_write_frame(oc, NULL);
+        /* Finish pending media before rotating a shared-header output. */
+        if (ret == 0 && !write_trailer)
+            ret = av_write_frame(oc, NULL);
+    }
+    if (ret >= 0 && write_trailer)
         ret = av_write_trailer(oc);
 
-    if (ret < 0)
+    if (ret < 0) {
         av_log(s, AV_LOG_ERROR, "Failure occurred when ending segment '%s'\n",
                oc->url);
+        goto end;
+    }
+    ret = 0;
 
     if (seg->list) {
         if (seg->list_size || seg->list_type == LIST_TYPE_M3U8) {
@@ -848,9 +859,14 @@ static int seg_write_header(AVFormatContext *s)
     }
 
     if (!seg->write_header_trailer || seg->header_filename) {
+        /* Write out what the muxer holds of the headers. */
+        ret = av_write_frame(oc, NULL);
+        if (ret < 0)
+            return ret;
         if (seg->header_filename) {
-            av_write_frame(oc, NULL);
-            ff_format_io_close(oc, &oc->pb);
+            ret = ff_format_io_close(oc, &oc->pb);
+            if (ret < 0)
+                return ret;
         } else {
             close_null_ctxp(&oc->pb);
             seg->is_nullctx = 0;

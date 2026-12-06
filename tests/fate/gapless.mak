@@ -37,10 +37,15 @@ FATE_GAPLESSENC_PROBE-$(call ALLYES, MP3_DEMUXER MP3_MUXER NULL_MUXER) += fate-g
 fate-gapless-mp3-itunes-remux: CMD = transcode mp3 $(TARGET_SAMPLES)/gapless/gapless-itunes.mp3 mp3 "-c copy" "-c copy" "-of compact -show_entries stream=start_pts,duration_ts" "" "" "" null
 
 # Only the start is checked, as the encoded data and the end of the stream
-# depend on the shine version.
+# depend on the shine version. Level 0 has the same delay with all versions.
 FATE_GAPLESSENC_LOCAL-$(call ALLYES, FFMPEG FFPROBE FILE_PROTOCOL LIBSHINE_ENCODER MP3_MUXER MP3_DEMUXER WAV_DEMUXER PCM_S16LE_DECODER ARESAMPLE_FILTER) += fate-gaplessenc-pcm-to-mp3-libshine
 fate-gaplessenc-pcm-to-mp3-libshine: tests/data/asynth-44100-2.wav
-fate-gaplessenc-pcm-to-mp3-libshine: CMD = enc_external tests/data/asynth-44100-2.wav mp3 "-af aresample -c:a libshine" "-of compact -show_entries stream=start_pts"
+fate-gaplessenc-pcm-to-mp3-libshine: CMD = enc_external tests/data/asynth-44100-2.wav mp3 "-af aresample -c:a libshine -compression_level 0" "-of compact -show_entries stream=start_pts"
+
+# libmp3lame at 22050 Hz spreads its 1105 samples of delay over the first two
+# 576 sample packets.
+FATE_GAPLESSENC_PROBE-$(call ALLYES, NUT_DEMUXER MP3_MUXER MP3_DEMUXER NULL_MUXER) += fate-gapless-mp3-split-delay-remux
+fate-gapless-mp3-split-delay-remux: CMD = transcode nut $(TARGET_SAMPLES)/gapless/lame-split-delay.nut mp3 "-c copy" "-c copy" "-of compact -show_entries stream=start_pts,duration_ts" "" "" "" null
 
 FATE_GAPLESS-$(call DEMDEC, MP3, MP3, ARESAMPLE_FILTER WAV_MUXER) += fate-audiomatch-square-mp3
 fate-audiomatch-square-mp3: CMD = audio_match $(TARGET_SAMPLES)/audiomatch/square3.mp3 $(SAMPLES)/audiomatch/square3.wav

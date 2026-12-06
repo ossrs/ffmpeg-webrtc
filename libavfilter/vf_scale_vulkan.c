@@ -72,7 +72,6 @@ typedef struct ScaleVulkanContext {
         int crop_y;
         int crop_w;
         int crop_h;
-        float in_dims[2];
         float in_chroma_loc[2];
         float out_chroma_loc[2];
     } opts;
@@ -99,7 +98,6 @@ static av_cold int init_filter(AVFilterContext *ctx, AVFrame *in)
 
     int in_planes = av_pix_fmt_count_planes(s->vkctx.input_format);
     int out_planes = av_pix_fmt_count_planes(s->vkctx.output_format);
-    const AVHWFramesContext *frames = (AVHWFramesContext *)in->hw_frames_ctx->data;
 
     switch (s->scaler) {
     case F_NEAREST:
@@ -175,12 +173,13 @@ static av_cold int init_filter(AVFilterContext *ctx, AVFrame *in)
         for (int y = 0; y < 3; y++)
             for (int x = 0; x < 3; x++)
                 s->opts.yuv_matrix[x][y] = tmp_mat[x][y];
+        /* BGRA and BGR0 are stored in RGBA images */
+        if (s->vkctx.input_format == AV_PIX_FMT_BGRA ||
+            s->vkctx.input_format == AV_PIX_FMT_BGR0)
+            for (int x = 0; x < 3; x++)
+                FFSWAP(float, s->opts.yuv_matrix[x][0], s->opts.yuv_matrix[x][2]);
         s->opts.yuv_matrix[3][3] = 1.0;
     }
-
-    /* Normalized texture coordinates include hardware frame padding. */
-    s->opts.in_dims[0] = frames->width;
-    s->opts.in_dims[1] = frames->height;
 
     RET(ff_vk_shader_link(vkctx, shd,
                           ff_scale_comp_spv_data,
@@ -328,6 +327,12 @@ fail:
     return err;
 }
 
+static int is_subsampled(enum AVPixelFormat fmt)
+{
+    const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(fmt);
+    return desc->log2_chroma_w || desc->log2_chroma_h;
+}
+
 static int scale_vulkan_config_output(AVFilterLink *outlink)
 {
     int err;
@@ -372,7 +377,10 @@ static int scale_vulkan_config_output(AVFilterLink *outlink)
             return AVERROR_PATCHWELCOME;
         }
     } else if ((inlink->w == outlink->w || inlink->h == outlink->h) &&
-               (s->vkctx.input_format != s->vkctx.output_format)) {
+               (s->vkctx.input_format != s->vkctx.output_format) &&
+               /* swscale's Vulkan backend can't do subsampled formats yet */
+               !is_subsampled(s->vkctx.input_format) &&
+               !is_subsampled(s->vkctx.output_format)) {
         s->sws = sws_alloc_context();
         if (!s->sws)
             return AVERROR(ENOMEM);

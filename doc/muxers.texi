@@ -1464,10 +1464,16 @@ versions audio is automatically packetized to 36000 byte (2000 sample) packets.
 @section dv
 DV (Digital Video) muxer.
 
-It accepts exactly one @samp{dvvideo} video stream and at most two
-@samp{pcm_s16} audio streams. More constraints are defined by the
-property of the video, which must correspond to a DV video supported
-profile, and on the framerate.
+It accepts exactly one @samp{dvvideo} video stream and optional stereo
+@samp{pcm_s16le} audio streams. The video profile determines the audio
+limit: one stereo pair for DV25, two for DVCPRO50, and four for DVCPRO HD.
+Audio must be 48 kHz except for 625/50 4:2:0, which also accepts 32 kHz
+and 44.1 kHz. Supplied PCM replaces any audio embedded in the video packets.
+
+When audio streams are supplied with 720p video, the first picture must
+carry DIF channels 0 and 1, and the pictures must alternate between the
+two channel pairs. With three or four stereo streams, the last audio from
+every stream requires both pictures of the final pair.
 
 @subsection Example
 Use @command{ffmpeg} to convert the input:
@@ -3455,6 +3461,18 @@ The packet carrying it and the ones that follow are dropped, and their writes
 still return success.
 New extradata on the first packet is ignored.
 
+Opus and Vorbis granules count the coded samples of the packets.
+A gap between the timestamps of two packets of a link is therefore closed.
+A packet timestamp within 1 ms of that count can be taken as rounding.
+Such a timestamp follows the count, which can absorb a small
+@option{-output_ts_offset}.
+Samples trimmed in the middle of a link cannot be signalled, they are played.
+The muxer warns about those that side data trims.
+A last packet whose duration is more than 1 ms shorter than its coded samples
+trims the end of the link.
+A smaller difference is taken as rounding: an exact end trim needs discard
+padding side data.
+
 @table @option
 @item -page_duration @var{duration}
 Preferred page duration, in microseconds. The muxer will attempt to create
@@ -3480,6 +3498,37 @@ A link the muxer starts itself on new stream metadata or extradata keeps the
 offset of the link before it.
 With an explicit offset it then reuses its serial number.
 With the default it does so when its headers and tags are unchanged.
+@item -start_preroll @var{duration}
+Pre-roll kept before the start of a stream that begins mid-stream, as a stream
+copy cut does.
+Packets the decoder needs to converge are kept and trimmed, earlier ones are
+dropped.
+The start is where the input decoder presents its first sample: the packet
+timestamp plus its start skip, or plus the input pre-skip without one.
+An Opus start less than 1 ms from zero is taken as zero, as Matroska rounds
+timestamps to the millisecond.
+The default, written @code{-1us}, keeps the target of the codec: 400 ms for
+Opus.
+This gives a decoder started inside the stream more time to converge.
+RFC 7845 recommends at least 80 ms.
+A finite pre-roll does not guarantee bit-exact output.
+The muxer warns when it can tell that a link starts with less pre-roll than
+this option asks for.
+Encoder priming can require more than this target.
+With several streams, or after a flush before the start, the headers can
+keep less.
+They then play the samples their pre-skip cannot skip, never skipping
+samples after the start.
+Only Opus keeps a pre-roll of a set duration, of at most the 65535 samples its
+pre-skip can hold.
+Vorbis keeps the last packet before the start, on which its decoder primes,
+and trims the start in the granule of the first audio page.
+A link ending on that page, a primer and first packet too large for one page,
+or a flush before the first presented packet play the samples before the start
+instead, with a warning.
+The granule only trims samples before timestamp zero: a start skip reaching
+past it is played from there, with a warning.
+Other codecs drop it and play the part of the first packet before the start.
 
 @end table
 
