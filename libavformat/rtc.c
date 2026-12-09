@@ -149,7 +149,7 @@ static av_cold int dtls_initialize(RTCContext *rtc)
     av_dict_set_int(&opts, "listen", is_dtls_active ? 0 : 1, 0);
     // Do not verify CA
     av_dict_set_int(&opts, "verify", 0, 0);
-    ret = ffurl_open_whitelist(&rtc->dtls_uc, buf, AVIO_FLAG_READ_WRITE, &rtc->ctx->interrupt_callback,
+    ret = ffurl_open_whitelist(&rtc->dtls_uc, buf, AVIO_FLAG_READ_WRITE | AVIO_FLAG_NONBLOCK, &rtc->ctx->interrupt_callback,
         &opts, rtc->ctx->protocol_whitelist, rtc->ctx->protocol_blacklist, NULL);
     av_dict_free(&opts);
     if (ret < 0) {
